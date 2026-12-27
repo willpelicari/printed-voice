@@ -1,0 +1,2135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>printed-voice</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: light-dark(#24262f, #f1eee8);
+        --soft: light-dark(#5c5f6b, #b4b2ad);
+        --paper: light-dark(#fbf8f2, #1b1c21);
+        --card: light-dark(#ffffff, #26272e);
+        --line: light-dark(#d9d3c7, #44454d);
+        --main: light-dark(#2f5d50, #9fd3c2);
+        --on-main: light-dark(#ffffff, #14251f);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 24px 20px 56px;
+        background: var(--paper);
+        color: var(--ink);
+        font: 1.0625rem/1.55 system-ui, sans-serif;
+      }
+      main { max-width: 36rem; margin: 0 auto; }
+      nav { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -12px 28px; }
+      nav button {
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        background: none;
+        color: var(--soft);
+        font: inherit;
+        cursor: pointer;
+      }
+      nav button[aria-pressed='true'] {
+        color: var(--ink);
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 6px;
+      }
+      h1 { margin: 0 0 12px; font-size: 1.9rem; line-height: 1.2; text-wrap: balance; }
+      p { margin: 0 0 20px; }
+      .soft { color: var(--soft); }
+      .pick {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 56px;
+        padding: 12px 20px;
+        border-radius: 14px;
+        background: var(--main);
+        color: var(--on-main);
+        font-weight: 600;
+        text-align: center;
+        cursor: pointer;
+      }
+      input[type='file'] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+      input:focus-visible + .pick,
+      button:focus-visible,
+      a:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+      #status { margin: 20px 0; min-height: 1.55em; }
+      #result { margin-bottom: 24px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+      audio { display: block; width: 100%; margin-bottom: 8px; }
+      #save { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
+      #photo-seen { display: block; max-width: 100%; max-height: 240px; margin: 0 auto 16px; border-radius: 8px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Language">
+        <button lang="pt-BR" data-language="pt">Português</button>
+        <button lang="en" data-language="en">English</button>
+        <button lang="fr" data-language="fr">Français</button>
+      </nav>
+      <h1 data-text="title"></h1>
+      <p data-text="intro"></p>
+      <input type="file" id="photo" accept="image/*" />
+      <label class="pick" for="photo" data-text="pick"></label>
+      <p id="status" role="status"></p>
+      <section id="result" hidden>
+        <img id="photo-seen" alt="" />
+        <audio id="sound" controls></audio>
+        <a id="save" data-text="save"></a>
+      </section>
+      <p class="soft" data-text="private"></p>
+    </main>
+    <script>
+      (() => {
+        const all = {};
+all['./errors.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WaveError = void 0;
+/** Carries a `code`, so that each app can explain the problem in its own words. */
+class WaveError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.name = 'WaveError';
+        this.code = code;
+    }
+}
+exports.WaveError = WaveError;
+
+})(all['./errors.js'], id => all[id]);
+all['./format.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.headSize = exports.headRoom = exports.heightOf = exports.guideAt = exports.rows = exports.columns = exports.WAVE_SIZES = exports.QUIET = exports.HEAD = exports.CHECK = exports.MARK = exports.LEVELS = exports.MIN = exports.GUIDES = exports.CORE = exports.STEP = exports.BAR = void 0;
+exports.dice = dice;
+exports.checksum = checksum;
+exports.tallest = tallest;
+exports.headSpots = headSpots;
+exports.dataSpots = dataSpots;
+exports.blocksOf = blocksOf;
+// The shape of the drawing, shared by the writer and the reader. SPEC.md describes
+// it in full. Changing anything here breaks the waves that are already on paper.
+exports.BAR = 5; // dots wide, plus one dot of space between bars
+exports.STEP = exports.BAR + 1;
+exports.CORE = 3; // rows of the core, above and below the middle
+exports.GUIDES = [-exports.CORE, exports.CORE]; // the two guide rows; the header sits between them
+exports.MIN = 4; // half height of the shortest bar
+exports.LEVELS = 15;
+exports.MARK = 14; // dots across a target
+exports.CHECK = 0.25; // share of the room spent on error correction
+exports.HEAD = 5; // kind, length and checksum
+exports.QUIET = 4; // white margin around the drawing
+exports.WAVE_SIZES = [
+    { bars: 42, half: 50, mm: 0.4 },
+    { bars: 56, half: 56, mm: 0.4 },
+    { bars: 66, half: 75, mm: 0.4 },
+    { bars: 88, half: 135, mm: 0.3 }, // has room for 10 s of Opus
+];
+const columns = (s) => s.bars * exports.STEP - 1;
+exports.columns = columns;
+const rows = (s) => s.half * 2 + 1;
+exports.rows = rows;
+/** Always the same draw, for the guide pattern and for scrambling the data. */
+function dice(seed) {
+    let x = seed;
+    return () => {
+        x ^= x << 13;
+        x ^= x >>> 17;
+        x ^= x << 5;
+        return x >>> 0;
+    };
+}
+const guide = (() => {
+    const roll = dice(77);
+    return Array.from({ length: 200 * exports.BAR }, () => (roll() >>> 9) & 1);
+})();
+/** What the pattern holds on guide row `line`, at that bar and dot. */
+const guideAt = (line, bar, i) => guide[(line * 100 + bar) * exports.BAR + i];
+exports.guideAt = guideAt;
+function checksum(bytes) {
+    let crc = 0xffff;
+    for (const b of bytes) {
+        crc ^= b << 8;
+        for (let i = 0; i < 8; i++)
+            crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff;
+    }
+    return crc;
+}
+/** Bars near both ends are shorter, so they stay clear of the targets. */
+function tallest(s, bar) {
+    const fromEnd = Math.min(bar, s.bars - 1 - bar);
+    return fromEnd * exports.STEP < exports.MARK + 2 ? s.half - exports.MARK - 2 : s.half;
+}
+const heightOf = (s, bar, level) => Math.round(exports.MIN + (level / exports.LEVELS) * (tallest(s, bar) - exports.MIN));
+exports.heightOf = heightOf;
+function headSpots(s) {
+    const out = [];
+    // Row by row, so that a horizontal scratch damages neighbouring bytes.
+    for (let r = 1 - exports.CORE; r < exports.CORE; r++)
+        for (let b = 0; b < s.bars; b++)
+            for (let i = 0; i < exports.BAR; i++)
+                out.push([b * exports.STEP + i, r]);
+    return out;
+}
+function dataSpots(s, heights) {
+    const out = [];
+    heights.forEach((h, b) => {
+        for (let r = -h; r <= h; r++) {
+            if (Math.abs(r) <= exports.CORE)
+                continue;
+            // The tip of a bar is narrower, so that it looks rounded.
+            const trim = Math.abs(r) === h ? 1 : 0;
+            for (let i = trim; i < exports.BAR - trim; i++)
+                out.push([b * exports.STEP + i, r]);
+        }
+    });
+    return out;
+}
+/** How the data splits into blocks, each with its own error correction. */
+function blocksOf(room) {
+    const count = Math.ceil(room / 255);
+    return Array.from({ length: count }, (_, i) => {
+        const size = Math.floor((room + i) / count);
+        const check = Math.round((size * exports.CHECK) / 2) * 2;
+        return { size, check };
+    });
+}
+const headRoom = (s) => Math.min(255, headSpots(s).length >> 3);
+exports.headRoom = headRoom;
+const headSize = (s) => exports.HEAD + Math.ceil(s.bars / 2);
+exports.headSize = headSize;
+
+})(all['./format.js'], id => all[id]);
+all['./reed-solomon.js'] = {};
+((exports, require) => {
+"use strict";
+// Reed-Solomon error correction, the same family used by QR codes and CDs. It
+// fixes `check / 2` wrong bytes, or up to `check` when the doubtful ones are known.
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.protect = protect;
+exports.repair = repair;
+const EXP = new Uint8Array(512);
+const LOG = new Uint8Array(256);
+for (let i = 0, x = 1; i < 255; i++) {
+    EXP[i] = EXP[i + 255] = x;
+    LOG[x] = i;
+    x = (x << 1) ^ ((x >> 7) * 0x11d);
+}
+const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
+const inv = (a) => EXP[255 - LOG[a]];
+// In these polynomials, position i is the coefficient of x^i.
+function product(a, b) {
+    const out = new Array(a.length + b.length - 1).fill(0);
+    a.forEach((x, i) => b.forEach((y, j) => (out[i + j] ^= mul(x, y))));
+    return out;
+}
+const at = (p, x) => p.reduceRight((sum, c) => mul(sum, x) ^ c, 0);
+/** Returns the data followed by the correction bytes. At most 255 in all. */
+function protect(data, check) {
+    let divisor = [1];
+    for (let i = 0; i < check; i++)
+        divisor = product([EXP[i], 1], divisor);
+    const rest = new Uint8Array(check);
+    for (const b of data) {
+        const factor = b ^ rest[0];
+        rest.copyWithin(0, 1);
+        rest[check - 1] = 0;
+        for (let j = 0; j < check; j++)
+            rest[j] ^= mul(divisor[check - 1 - j], factor);
+    }
+    const out = new Uint8Array(data.length + check);
+    out.set(data);
+    out.set(rest, data.length);
+    return out;
+}
+/** The corrected data, or null when there are too many errors. */
+function repair(word, check, doubt = []) {
+    const n = word.length;
+    const syndromes = Array.from({ length: check }, (_, i) => word.reduce((sum, b) => mul(sum, EXP[i]) ^ b, 0));
+    if (syndromes.every(s => !s))
+        return word.slice(0, n - check);
+    // Berlekamp-Massey, starting from the bytes already known to be doubtful.
+    let locator = [1];
+    for (const i of doubt)
+        locator = product(locator, [1, EXP[n - 1 - i]]);
+    let last = locator.slice();
+    let errors = doubt.length;
+    for (let r = doubt.length; r < check; r++) {
+        let gap = 0;
+        locator.forEach((c, i) => (gap ^= i <= r ? mul(c, syndromes[r - i]) : 0));
+        last = [0, ...last];
+        if (!gap)
+            continue;
+        const next = Array.from({ length: Math.max(locator.length, last.length) }, (_, i) => (locator[i] ?? 0) ^ mul(gap, last[i] ?? 0));
+        if (2 * errors <= r + doubt.length) {
+            errors = r + 1 + doubt.length - errors;
+            last = locator.map(c => mul(c, inv(gap)));
+        }
+        locator = next;
+    }
+    while (locator.length > 1 && !locator[locator.length - 1])
+        locator.pop();
+    if (2 * (locator.length - 1) - doubt.length > check)
+        return null;
+    const values = product(syndromes, locator).slice(0, check);
+    const slope = locator.map((c, i) => (i % 2 ? c : 0)).slice(1);
+    const out = word.slice();
+    let found = 0;
+    for (let i = 0; i < n; i++) {
+        const power = n - 1 - i;
+        const x = EXP[(255 - power) % 255];
+        if (at(locator, x))
+            continue;
+        const under = at(slope, x);
+        if (!under)
+            return null;
+        found++;
+        out[i] ^= mul(EXP[power], mul(at(values, x), inv(under)));
+    }
+    if (found !== locator.length - 1)
+        return null;
+    for (let i = 0; i < check; i++)
+        if (out.reduce((sum, b) => mul(sum, EXP[i]) ^ b, 0))
+            return null;
+    return out.slice(0, n - check);
+}
+
+})(all['./reed-solomon.js'], id => all[id]);
+all['./voice.js'] = {};
+((exports, require) => {
+"use strict";
+// Turns speech into a few bytes and back into sound. The voice becomes a picture
+// (a spectrogram: time across, tones upwards), which is compressed like a JPEG,
+// along with the pitch at each moment. On the way back the voice is rebuilt from
+// that picture, so it resembles the original without being a copy of it.
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RATE = void 0;
+exports.encodeVoice = encodeVoice;
+exports.decodeVoice = decodeVoice;
+const errors_ts_1 = require("./errors.js");
+exports.RATE = 16000;
+const HOP = 320; // 20 ms
+const FFT = 1024;
+const HALF = FFT / 2;
+const BANDS = 24;
+const BLOCK = 16; // frames per block of the picture
+const PITCH_STEP = 2; // the pitch is stored every 2 frames
+const F0_MIN = 70;
+const F0_MAX = 500;
+const PITCH_LEVELS = 128;
+/** Up to which frequency the voice is voiced; above that it is breath. */
+const CUTOFFS = [0, 1200, 3000, 5500];
+const FLOOR = -4; // log10 of the lowest power stored, relative to the peak
+// ---------------------------------------------------------------------- maths
+function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+        let bit = n >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            [re[i], re[j]] = [re[j], re[i]];
+            [im[i], im[j]] = [im[j], im[i]];
+        }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+        const step = (-2 * Math.PI) / len;
+        for (let k = 0; k < len / 2; k++) {
+            const c = Math.cos(step * k);
+            const s = Math.sin(step * k);
+            for (let i = k; i < n; i += len) {
+                const j = i + len / 2;
+                const r = re[j] * c - im[j] * s;
+                const m = re[j] * s + im[j] * c;
+                re[j] = re[i] - r;
+                im[j] = im[i] - m;
+                re[i] += r;
+                im[i] += m;
+            }
+        }
+    }
+}
+const mel = (f) => 2595 * Math.log10(1 + f / 700);
+const hertz = (m) => 700 * (10 ** (m / 2595) - 1);
+const centers = Array.from({ length: BANDS }, (_, b) => hertz(mel(80) + ((mel(7600) - mel(80)) * b) / (BANDS - 1)));
+function dctTable(n) {
+    return Array.from({ length: n }, (_, k) => Float64Array.from({ length: n }, (_v, i) => Math.sqrt((k ? 2 : 1) / n) * Math.cos((Math.PI * (i + 0.5) * k) / n)));
+}
+const overBands = dctTable(BANDS);
+const overTime = dctTable(BLOCK);
+// ----------------------------------------------------------- arithmetic coder
+/** Learns, while coding, how likely each answer is in each situation. */
+class Odds {
+    constructor() {
+        this.seen = new Map();
+    }
+    of(context) {
+        let odds = this.seen.get(context);
+        if (!odds)
+            this.seen.set(context, (odds = [0.5, 0.5]));
+        return odds;
+    }
+    static chance([no, yes]) {
+        const p = Math.round((4096 * no) / (no + yes));
+        return Math.min(4064, Math.max(32, p));
+    }
+    static learn(odds, bit) {
+        odds[bit] += 1;
+        if (odds[0] + odds[1] > 60) {
+            odds[0] /= 2;
+            odds[1] /= 2;
+        }
+    }
+}
+class Writer {
+    constructor() {
+        this.odds = new Odds();
+        this.low = 0;
+        this.range = 0xffffffff;
+        this.cache = 0;
+        this.pending = 0;
+        this.first = true;
+        this.out = [];
+    }
+    bit(context, value = 0) {
+        const odds = this.odds.of(context);
+        const bound = (this.range >>> 12) * Odds.chance(odds);
+        if (value) {
+            this.low += bound;
+            this.range -= bound;
+        }
+        else
+            this.range = bound;
+        Odds.learn(odds, value);
+        while (this.range < 0x1000000) {
+            this.range = (this.range * 256) >>> 0;
+            this.shift();
+        }
+        return value;
+    }
+    shift() {
+        if (this.low < 0xff000000 || this.low > 0xffffffff) {
+            const carry = this.low > 0xffffffff ? 1 : 0;
+            if (!this.first)
+                this.out.push((this.cache + carry) & 255);
+            this.first = false;
+            for (; this.pending; this.pending--)
+                this.out.push((255 + carry) & 255);
+            this.cache = Math.floor(this.low / 0x1000000) & 255;
+        }
+        else
+            this.pending++;
+        this.low = (this.low % 0x1000000) * 256;
+    }
+    finish() {
+        for (let i = 0; i < 5; i++)
+            this.shift();
+        // The reader fills in with zeros, so trailing zeros can be left out.
+        while (this.out.length && !this.out[this.out.length - 1])
+            this.out.pop();
+        return Uint8Array.from(this.out);
+    }
+}
+class Reader {
+    constructor(bytes) {
+        this.odds = new Odds();
+        this.range = 0xffffffff;
+        this.code = 0;
+        this.at = 0;
+        this.bytes = bytes;
+        for (let i = 0; i < 4; i++)
+            this.next();
+    }
+    next() {
+        this.code = ((this.code * 256) >>> 0) + (this.bytes[this.at++] ?? 0);
+    }
+    bit(context) {
+        const odds = this.odds.of(context);
+        const bound = (this.range >>> 12) * Odds.chance(odds);
+        const value = this.code >= bound ? 1 : 0;
+        if (value) {
+            this.code -= bound;
+            this.range -= bound;
+        }
+        else
+            this.range = bound;
+        Odds.learn(odds, value);
+        while (this.range < 0x1000000) {
+            this.range = (this.range * 256) >>> 0;
+            this.next();
+        }
+        return value;
+    }
+}
+/** A signed integer: is it zero, its sign, and its size in unary. */
+function integer(coder, context, value = 0) {
+    const base = context * 32;
+    if (!coder.bit(base, value ? 1 : 0))
+        return 0;
+    const negative = coder.bit(base + 1, value < 0 ? 1 : 0);
+    const size = Math.abs(value);
+    let n = 1;
+    while (coder.bit(base + 2 + Math.min(n, 20), n < size ? 1 : 0))
+        n++;
+    return negative ? -n : n;
+}
+const pitchOf = (level) => F0_MIN * (F0_MAX / F0_MIN) ** (level / (PITCH_LEVELS - 1));
+function trackPitch(x, frames) {
+    // Normalised autocorrelation at 8 kHz, with the best path found by dynamic
+    // programming, so that the pitch doesn't jump an octave inside a word.
+    const half = new Float32Array(x.length >> 1);
+    for (let i = 0; i < half.length; i++)
+        half[i] = (x[2 * i] + (x[2 * i + 1] ?? 0)) / 2;
+    const rate = exports.RATE / 2;
+    const width = 320;
+    const steps = Math.ceil(frames / PITCH_STEP);
+    const min = Math.floor(rate / F0_MAX);
+    const max = Math.ceil(rate / F0_MIN);
+    let loudest = 1e-9;
+    const energies = [];
+    const candidates = [];
+    for (let s = 0; s < steps; s++) {
+        const middle = ((s + 0.5) * PITCH_STEP * HOP) / 2;
+        const start = Math.round(middle - (width + max) / 2);
+        const at = (i) => half[start + i] ?? 0;
+        let e0 = 0;
+        for (let i = 0; i < width; i++)
+            e0 += at(i) ** 2;
+        energies.push(e0);
+        loudest = Math.max(loudest, e0);
+        const r = new Float64Array(max + 2);
+        for (let lag = min - 1; lag <= max + 1; lag++) {
+            let cross = 0;
+            let e1 = 0;
+            for (let i = 0; i < width; i++) {
+                cross += at(i) * at(i + lag);
+                e1 += at(i + lag) ** 2;
+            }
+            r[lag] = cross / Math.sqrt(e0 * e1 + 1e-9);
+        }
+        const found = [];
+        for (let lag = min; lag <= max; lag++)
+            if (r[lag] > 0.3 && r[lag] >= r[lag - 1] && r[lag] > r[lag + 1]) {
+                const bend = r[lag - 1] - 2 * r[lag] + r[lag + 1];
+                const shift = bend ? (0.5 * (r[lag - 1] - r[lag + 1])) / bend : 0;
+                // A slight push towards the shorter period avoids the octave below.
+                found.push({ lag: lag + shift, score: r[lag] - (0.08 * lag) / max });
+            }
+        found.sort((a, b) => b.score - a.score);
+        candidates.push(found.slice(0, 6));
+    }
+    const paths = [];
+    candidates.forEach((list, s) => {
+        const quiet = energies[s] < loudest * 3e-4;
+        const options = [{ lag: 0, score: quiet ? 2 : 0.5 }, ...list];
+        paths.push(options.map(option => {
+            if (!s)
+                return { cost: -option.score, from: 0 };
+            const before = [{ lag: 0 }, ...candidates[s - 1]];
+            let best = { cost: Infinity, from: 0 };
+            before.forEach((b, from) => {
+                const jump = b.lag && option.lag
+                    ? 0.9 * Math.abs(Math.log2(b.lag / option.lag))
+                    : b.lag || option.lag
+                        ? 0.15
+                        : 0;
+                const cost = paths[s - 1][from].cost + jump - option.score;
+                if (cost < best.cost)
+                    best = { cost, from };
+            });
+            return best;
+        }));
+    });
+    const pitch = new Array(steps).fill(0);
+    if (!steps)
+        return pitch;
+    let pick = paths[steps - 1].reduce((best, p, i, all) => (p.cost < all[best].cost ? i : best), 0);
+    for (let s = steps - 1; s >= 0; s--) {
+        pitch[s] = pick ? rate / candidates[s][pick - 1].lag : 0;
+        pick = paths[s][pick].from;
+    }
+    return pitch;
+}
+function analyse(x) {
+    const count = Math.max(1, Math.ceil(x.length / HOP));
+    const pitch = trackPitch(x, count);
+    const picture = new Float64Array(count * BANDS);
+    const cutoff = pitch.map(() => 0);
+    const votes = pitch.map(() => [0, 0, 0]);
+    const size = 640;
+    const window = Float64Array.from({ length: size }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 0.5)) / size));
+    const energy = window.reduce((sum, w) => sum + w * w, 0);
+    for (let f = 0; f < count; f++) {
+        const re = new Float64Array(FFT);
+        const im = new Float64Array(FFT);
+        const start = Math.round((f + 0.5) * HOP - size / 2);
+        for (let i = 0; i < size; i++)
+            re[i] = (x[start + i] ?? 0) * window[i];
+        fft(re, im);
+        const power = new Float64Array(HALF + 1);
+        for (let k = 0; k <= HALF; k++)
+            power[k] = (re[k] ** 2 + im[k] ** 2) / energy;
+        const step = Math.floor(f / PITCH_STEP);
+        const f0 = pitch[step];
+        // Averaging over the width of one harmonic erases the stripes of the voice
+        // and leaves its outline, which is what changes from vowel to vowel.
+        const sums = new Float64Array(HALF + 2);
+        for (let k = 0; k <= HALF; k++)
+            sums[k + 1] = sums[k] + power[k];
+        const total = (upTo) => {
+            if (upTo < 0)
+                return -total(-upTo);
+            const at = Math.min(upTo, HALF);
+            const whole = Math.floor(at);
+            return sums[whole] + (at - whole) * power[Math.min(whole, HALF)];
+        };
+        for (let b = 0; b < BANDS; b++) {
+            const near = centers[Math.min(b + 1, BANDS - 1)] - centers[Math.max(b - 1, 0)];
+            const width = Math.max(f0 || 150, near / 2) / (exports.RATE / FFT);
+            const middle = centers[b] / (exports.RATE / FFT) + 0.5;
+            const from = middle - width / 2;
+            const to = Math.min(middle + width / 2, HALF);
+            picture[f * BANDS + b] = Math.log10((total(to) - total(from)) / (to - from) + 1e-10);
+        }
+        if (f0) {
+            // In each part of the voice, compares the harmonic peaks with the valleys.
+            [
+                [300, 1200],
+                [1200, 3000],
+                [3000, 5500],
+            ].forEach(([lo, hi], i) => {
+                let peaks = 0;
+                let valleys = 0;
+                for (let h = Math.ceil(lo / f0); h * f0 < hi; h++) {
+                    const p = (h * f0 * FFT) / exports.RATE;
+                    const v = ((h + 0.5) * f0 * FFT) / exports.RATE;
+                    for (let d = -1; d <= 1; d++) {
+                        peaks += power[Math.round(p) + d];
+                        valleys += power[Math.min(HALF, Math.round(v) + d)];
+                    }
+                }
+                votes[step][i] += Math.log10((peaks + 1e-12) / (valleys + 1e-12));
+            });
+        }
+    }
+    pitch.forEach((f0, s) => {
+        if (!f0)
+            return;
+        const mean = votes[s].map(v => v / PITCH_STEP);
+        cutoff[s] = mean[1] < 0.35 ? 1 : mean[2] < 0.35 ? 2 : 3;
+    });
+    return { count, picture, pitch, cutoff };
+}
+// ------------------------------------------------------ from picture to bytes
+/** How far off each detail of the picture may be: fine ones more so. */
+const roughness = (k, t) => 1 + k * 0.09 + t * 0.13;
+/** Encodes or decodes, depending on the coder; both sides walk alike. */
+function pass(coder, count, step, given) {
+    const steps = Math.ceil(count / PITCH_STEP);
+    const pitch = [];
+    const cutoff = [];
+    let last = 64;
+    let was = 0;
+    let slope = 0;
+    for (let s = 0; s < steps; s++) {
+        const target = given?.cutoff[s] ?? 0;
+        const voiced = coder.bit(1 + (was ? 1 : 0), target ? 1 : 0);
+        let level = 0;
+        if (voiced) {
+            const high = coder.bit(3 + was, target > 1 ? 1 : 0);
+            level = high ? 2 + coder.bit(8 + was, target > 2 ? 1 : 0) : 1;
+            const f0 = given?.pitch[s] ?? 0;
+            const wanted = Math.round((Math.log(Math.max(F0_MIN, Math.min(F0_MAX, f0 || F0_MIN)) / F0_MIN) /
+                Math.log(F0_MAX / F0_MIN)) *
+                (PITCH_LEVELS - 1));
+            const context = was ? 11 + Math.max(-1, Math.min(1, slope)) : 14;
+            const delta = integer(coder, context, wanted - last);
+            slope = was ? delta : 0;
+            last += delta;
+            pitch.push(pitchOf(last));
+        }
+        else
+            pitch.push(0);
+        cutoff.push(level);
+        was = level;
+    }
+    const blocks = Math.ceil(count / BLOCK);
+    const levels = new Int16Array(blocks * BLOCK * BANDS);
+    for (let block = 0; block < blocks; block++) {
+        const base = block * BLOCK * BANDS;
+        for (let t = 0; t < BLOCK; t++) {
+            for (let k = 0; k < BANDS; k++) {
+                const at = base + t * BANDS + k;
+                const around = 2 * Math.abs(k ? levels[at - 1] : 0) +
+                    2 * Math.abs(t ? levels[at - BANDS] : 0) +
+                    Math.abs(k && t ? levels[at - BANDS - 1] : 0) +
+                    Math.abs(k > 1 ? levels[at - 2] : 0);
+                const near = Math.min(4, around);
+                const zone = Math.min(5, Math.floor(Math.log2(1 + k + 1.5 * t)));
+                const context = 20 + zone * 5 + near;
+                // The mean level of a block is predicted from the block before it.
+                const guess = !t && !k && block ? levels[at - BLOCK * BANDS] : 0;
+                let level = 0;
+                if (given) {
+                    const value = given.coefs[at] / (step * roughness(k, t));
+                    // Rounds slightly towards zero: it costs less and is hardly audible.
+                    level =
+                        Math.sign(value) *
+                            Math.floor(Math.abs(value) + (t || k > 2 ? 0.4 : 0.5));
+                }
+                levels[at] =
+                    guess + integer(coder, !t && !k ? 60 : context, level - guess);
+            }
+        }
+    }
+    return { pitch, cutoff, levels };
+}
+function transform(picture, count) {
+    const blocks = Math.ceil(count / BLOCK);
+    const coefs = new Float64Array(blocks * BLOCK * BANDS);
+    for (let block = 0; block < blocks; block++)
+        for (let t = 0; t < BLOCK; t++)
+            for (let k = 0; k < BANDS; k++) {
+                let sum = 0;
+                for (let i = 0; i < BLOCK; i++) {
+                    const frame = Math.min(count - 1, block * BLOCK + i);
+                    let row = 0;
+                    for (let b = 0; b < BANDS; b++)
+                        row += overBands[k][b] * picture[frame * BANDS + b];
+                    sum += overTime[t][i] * row;
+                }
+                coefs[(block * BLOCK + t) * BANDS + k] = sum;
+            }
+    return coefs;
+}
+const stepOf = (code) => 0.06 * 1.02 ** code;
+/** Compresses speech (mono, 16 kHz) at the best quality that fits in `limit`. */
+function encodeVoice(samples, limit) {
+    const frames = analyse(samples);
+    let peak = -Infinity;
+    for (const v of frames.picture)
+        peak = Math.max(peak, v);
+    // Whatever is far quieter than the voice becomes silence and costs nothing.
+    frames.picture.forEach((v, i) => {
+        frames.picture[i] = Math.max(v - peak, FLOOR);
+    });
+    const given = { ...frames, coefs: transform(frames.picture, frames.count) };
+    const attempt = (code) => {
+        const writer = new Writer();
+        pass(writer, frames.count, stepOf(code), given);
+        const body = writer.finish();
+        const out = new Uint8Array(body.length + 4);
+        out[0] = frames.count >> 8;
+        out[1] = frames.count & 255;
+        out[2] = code;
+        out[3] = Math.max(0, Math.min(255, Math.round((peak + 8) * 20)));
+        out.set(body, 4);
+        return out;
+    };
+    let lo = 0;
+    let hi = 200;
+    let best = attempt(hi);
+    if (best.length > limit)
+        throw new errors_ts_1.WaveError('too-long', 'The recording is too long for this room');
+    while (lo < hi) {
+        const middle = (lo + hi) >> 1;
+        const tried = attempt(middle);
+        if (tried.length <= limit) {
+            best = tried;
+            hi = middle;
+        }
+        else
+            lo = middle + 1;
+    }
+    return best;
+}
+// ------------------------------------------------------------------ synthesis
+function decodeVoice(bytes) {
+    const count = bytes[0] * 256 + bytes[1];
+    const step = stepOf(bytes[2]);
+    const peak = bytes[3] / 20 - 8;
+    const { pitch, cutoff, levels } = pass(new Reader(bytes.subarray(4)), count, step);
+    const picture = new Float64Array(count * BANDS);
+    for (let f = 0; f < count; f++) {
+        const base = (f - (f % BLOCK)) * BANDS;
+        for (let k = 0; k < BANDS; k++) {
+            let value = 0;
+            for (let t = 0; t < BLOCK; t++) {
+                const level = levels[base + t * BANDS + k];
+                if (level)
+                    value += level * step * roughness(k, t) * overTime[t][f % BLOCK];
+            }
+            // Compression shrank the fine details; gives some of the relief back.
+            if (k > 1)
+                value *= 1.12;
+            for (let b = 0; b < BANDS; b++)
+                picture[f * BANDS + b] += value * overBands[k][b];
+        }
+    }
+    return synthesise({ count, picture, pitch, cutoff }, peak);
+}
+function synthesise({ count, picture, pitch, cutoff }, peak) {
+    const out = new Float32Array(count * HOP);
+    const bin = exports.RATE / FFT;
+    // For each frame: amplitude by frequency and the minimum phase that goes with
+    // it, which keeps each pulse of the voice short, like that of a real throat.
+    const spots = Array.from({ length: HALF + 1 }, (_, k) => {
+        const f = k * bin;
+        if (f <= centers[0])
+            return [0, 0, 0];
+        let b = 0;
+        while (b < BANDS - 2 && centers[b + 1] < f)
+            b++;
+        return [
+            b,
+            b + 1,
+            Math.min(1, (mel(f) - mel(centers[b])) / (mel(centers[b + 1]) - mel(centers[b]))),
+        ];
+    });
+    const gains = [];
+    const phases = [];
+    for (let f = 0; f < count; f++) {
+        const re = new Float64Array(FFT);
+        const im = new Float64Array(FFT);
+        const gain = new Float64Array(HALF + 1);
+        for (let k = 0; k <= HALF; k++) {
+            const [a, b, w] = spots[k];
+            const level = picture[f * BANDS + a] * (1 - w) + picture[f * BANDS + b] * w;
+            const quiet = level < FLOOR + 0.25 ? -2 : 0;
+            const log = (Math.LN10 / 2) * (level + peak + quiet);
+            gain[k] = Math.exp(log);
+            re[k] = log;
+            if (k && k < HALF)
+                re[FFT - k] = log;
+        }
+        fft(re, im);
+        for (let i = 1; i < HALF; i++) {
+            re[i] *= 2 / FFT;
+            re[FFT - i] = 0;
+        }
+        re[0] /= FFT;
+        re[HALF] /= FFT;
+        im.fill(0);
+        fft(re, im);
+        gains.push(gain);
+        phases.push(im.slice(0, HALF + 1));
+    }
+    const at = (list, f) => list[Math.max(0, Math.min(list.length - 1, Math.floor(f / PITCH_STEP)))];
+    /** The share of the energy that is voiced at each frequency. */
+    const sung = (f, hz) => {
+        const limit = CUTOFFS[at(cutoff, f)];
+        if (!limit)
+            return 0;
+        return 0.97 / (1 + Math.exp((hz - limit * 1.15) / 250));
+    };
+    // Voiced part: one sine per harmonic, with its phase continuous across frames.
+    let turn = 0;
+    for (let f = 0; f <= count; f++) {
+        const a = Math.max(0, f - 1);
+        const b = Math.min(count - 1, f);
+        let fa = at(pitch, a);
+        let fb = at(pitch, b);
+        if (!fa && !fb)
+            continue;
+        const start = Math.round((f - 0.5) * HOP);
+        // Each stored pitch covers two frames; smooths the step between pairs.
+        if (fa && fb && a % PITCH_STEP === PITCH_STEP - 1)
+            fa = fb = (fa + fb) / 2;
+        fa || (fa = fb);
+        fb || (fb = fa);
+        const harmonics = Math.floor(7800 / Math.max(fa, fb));
+        const turns = new Float64Array(HOP);
+        for (let i = 0; i < HOP; i++) {
+            turn += (fa + ((fb - fa) * (i + 0.5)) / HOP) / exports.RATE;
+            turns[i] = turn;
+        }
+        turn %= 1;
+        for (let h = 1; h <= harmonics; h++) {
+            const ka = Math.min(HALF, Math.round((h * fa) / bin));
+            const kb = Math.min(HALF, Math.round((h * fb) / bin));
+            // Power per FFT bin → amplitude of the sine for a whole harmonic.
+            const amp = (frame, k, f0) => gains[frame][k] *
+                Math.sqrt(sung(frame, k * bin)) *
+                Math.sqrt((4 * f0) / exports.RATE);
+            const first = f ? amp(a, ka, fa) : 0;
+            const second = f < count ? amp(b, kb, fb) : 0;
+            if (first + second < 1e-6)
+                continue;
+            const pa = phases[a][ka];
+            let pb = phases[b][kb];
+            pb -= 2 * Math.PI * Math.round((pb - pa) / (2 * Math.PI));
+            for (let i = 0; i < HOP; i++) {
+                const j = start + i;
+                if (j < 0 || j >= out.length)
+                    continue;
+                const w = (i + 0.5) / HOP;
+                out[j] +=
+                    (first * (1 - w) + second * w) *
+                        Math.cos(2 * Math.PI * h * turns[i] + pa + (pb - pa) * w);
+            }
+        }
+    }
+    // Breath: white noise shaped by the same picture. The draw never changes, so
+    // the same wave always gives the same sound.
+    let seed = 1;
+    const random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 2147483648 - 1;
+    };
+    const noise = Float64Array.from({ length: (count + 2) * HOP }, () => random() * Math.sqrt(3));
+    for (let f = 0; f < count; f++) {
+        const re = new Float64Array(FFT);
+        const im = new Float64Array(FFT);
+        const shape = (i) => Math.sin((Math.PI * (i + 0.5)) / (2 * HOP));
+        for (let i = 0; i < 2 * HOP; i++)
+            re[i] = noise[f * HOP + i] * shape(i);
+        fft(re, im);
+        for (let k = 0; k <= HALF; k++) {
+            const g = (gains[f][k] * Math.sqrt(1 - sung(f, k * bin))) / FFT;
+            re[k] *= g;
+            im[k] *= -g; // conjugate: the forward FFT then acts as the inverse
+            if (k && k < HALF) {
+                re[FFT - k] = re[k];
+                im[FFT - k] = -im[k];
+            }
+        }
+        fft(re, im);
+        const start = Math.round((f - 0.5) * HOP);
+        for (let i = 0; i < 2 * HOP; i++) {
+            const j = start + i;
+            if (j >= 0 && j < out.length)
+                out[j] += re[i] * shape(i);
+        }
+    }
+    let loudest = 0;
+    for (const v of out)
+        loudest = Math.max(loudest, Math.abs(v));
+    if (loudest > 0.98)
+        for (let i = 0; i < out.length; i++)
+            out[i] *= 0.98 / loudest;
+    return out;
+}
+
+})(all['./voice.js'], id => all[id]);
+all['./opus.js'] = {};
+((exports, require) => {
+"use strict";
+// Opus packets are printed without the Ogg file around them, which would only
+// waste room. This rebuilds the file, so that ordinary players can open it.
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.toOgg = toOgg;
+exports.fromOgg = fromOgg;
+function checksum(bytes) {
+    let crc = 0;
+    for (const b of bytes) {
+        crc = (crc ^ (b << 24)) >>> 0;
+        for (let i = 0; i < 8; i++)
+            crc = (crc & 0x80000000 ? (crc << 1) ^ 0x04c11db7 : crc << 1) >>> 0;
+    }
+    return crc;
+}
+function page(packet, flags, position, order) {
+    const laces = [];
+    let left = packet.length;
+    for (; left >= 255; left -= 255)
+        laces.push(255);
+    laces.push(left);
+    const out = new Uint8Array(27 + laces.length + packet.length);
+    const view = new DataView(out.buffer);
+    out.set([0x4f, 0x67, 0x67, 0x53, 0, flags]);
+    view.setUint32(6, position, true);
+    view.setUint32(14, 1, true);
+    view.setUint32(18, order, true);
+    out[26] = laces.length;
+    out.set(laces, 27);
+    out.set(packet, 27 + laces.length);
+    view.setUint32(22, checksum(out), true);
+    return out;
+}
+/** `bytes` holds 60 ms packets, each one after its length (1 or 2 bytes). */
+function toOgg(bytes) {
+    const text = (s) => [...s].map(c => c.charCodeAt(0));
+    const skip = 312;
+    const head = Uint8Array.from([
+        ...text('OpusHead'),
+        1,
+        1,
+        skip & 255,
+        skip >> 8,
+        0x80,
+        0xbb,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    const tags = Uint8Array.from([...text('OpusTags'), 0, 0, 0, 0, 0, 0, 0, 0]);
+    const pages = [page(head, 2, 0, 0), page(tags, 0, 0, 1)];
+    let position = 0;
+    for (let i = 0; i < bytes.length;) {
+        let size = bytes[i++];
+        if (size >= 128)
+            size = ((size & 127) << 8) | bytes[i++];
+        position += 2880;
+        pages.push(page(bytes.subarray(i, i + size), i + size >= bytes.length ? 4 : 0, position, pages.length));
+        i += size;
+    }
+    const out = new Uint8Array(pages.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of pages) {
+        out.set(p, at);
+        at += p.length;
+    }
+    return out;
+}
+/**
+ * The opposite of `toOgg`: takes the packets out of an Ogg Opus file. The file
+ * must be mono, with 60 ms packets, because `toOgg` assumes both.
+ */
+function fromOgg(file) {
+    const packets = [];
+    let packet = [];
+    for (let i = 0; i + 27 <= file.length;) {
+        const laces = file.subarray(i + 27, i + 27 + file[i + 26]);
+        i += 27 + laces.length;
+        for (const lace of laces) {
+            packet.push(...file.subarray(i, i + lace));
+            i += lace;
+            if (lace < 255) {
+                packets.push(packet);
+                packet = [];
+            }
+        }
+    }
+    // The first two packets only describe the file.
+    return Uint8Array.from(packets
+        .slice(2)
+        .flatMap(p => [
+        ...(p.length < 128
+            ? [p.length]
+            : [128 | (p.length >> 8), p.length & 255]),
+        ...p,
+    ]));
+}
+
+})(all['./opus.js'], id => all[id]);
+all['./wav.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.toWav = toWav;
+/** An ordinary WAV file (mono, 16 bits), which any device can play. */
+function toWav(samples, rate = 16000) {
+    const out = new DataView(new ArrayBuffer(44 + samples.length * 2));
+    const text = (at, s) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+    text(0, 'RIFF');
+    out.setUint32(4, 36 + samples.length * 2, true);
+    text(8, 'WAVEfmt ');
+    out.setUint32(16, 16, true);
+    out.setUint16(20, 1, true);
+    out.setUint16(22, 1, true);
+    out.setUint32(24, rate, true);
+    out.setUint32(28, rate * 2, true);
+    out.setUint16(32, 2, true);
+    out.setUint16(34, 16, true);
+    text(36, 'data');
+    out.setUint32(40, samples.length * 2, true);
+    samples.forEach((v, i) => out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+    return new Uint8Array(out.buffer);
+}
+
+})(all['./wav.js'], id => all[id]);
+all['./write.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.levelsOf = levelsOf;
+exports.waveCapacity = waveCapacity;
+exports.makeWave = makeWave;
+exports.paintWave = paintWave;
+exports.wavePath = wavePath;
+exports.waveSvg = waveSvg;
+// Stores data in a drawing of a sound wave.
+const format_ts_1 = require("./format.js");
+const errors_ts_1 = require("./errors.js");
+const reed_solomon_ts_1 = require("./reed-solomon.js");
+/** The outline of the wave: how loud the recording is at each bar, 0 to 15. */
+function levelsOf(samples, s) {
+    const each = samples.length / s.bars;
+    const loud = Array.from({ length: s.bars }, (_, i) => {
+        const part = samples.subarray(Math.floor(i * each), (i + 1) * each);
+        return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length);
+    });
+    const top = [...loud].sort((a, b) => b - a)[Math.floor(s.bars / 12)] || 1;
+    return loud.map(v => Math.round(format_ts_1.LEVELS * Math.min(1, Math.pow(v / top, 0.55))));
+}
+/** How many bytes fit in a wave with this outline. */
+function waveCapacity(s, levels) {
+    const heights = levels.map((l, b) => (0, format_ts_1.heightOf)(s, b, l));
+    return (0, format_ts_1.blocksOf)((0, format_ts_1.dataSpots)(s, heights).length >> 3).reduce((sum, b) => sum + b.size - b.check, 0);
+}
+function makeWave(kind, bytes, s, levels) {
+    if (bytes.length > waveCapacity(s, levels))
+        throw new errors_ts_1.WaveError('too-long', 'The data does not fit in this wave');
+    const heights = levels.map((l, b) => (0, format_ts_1.heightOf)(s, b, l));
+    const dark = Array.from({ length: (0, format_ts_1.rows)(s) }, () => new Uint8Array((0, format_ts_1.columns)(s)));
+    const write = (spots, words, seed) => {
+        const roll = (0, format_ts_1.dice)(seed);
+        spots.forEach(([x, r], i) => {
+            const bit = i >> 3 < words.length ? words[i >> 3] >> (7 - (i & 7)) : 0;
+            dark[s.half + r][x] = (bit ^ (roll() >>> 9)) & 1;
+        });
+    };
+    for (let b = 0; b < s.bars; b++)
+        for (let i = 0; i < format_ts_1.BAR; i++)
+            format_ts_1.GUIDES.forEach((r, line) => {
+                dark[s.half + r][b * format_ts_1.STEP + i] = (0, format_ts_1.guideAt)(line, b, i);
+            });
+    const head = new Uint8Array((0, format_ts_1.headSize)(s));
+    const crc = (0, format_ts_1.checksum)(bytes);
+    head.set([kind, bytes.length >> 8, bytes.length & 255, crc >> 8, crc & 255]);
+    levels.forEach((l, b) => (head[format_ts_1.HEAD + (b >> 1)] |= b & 1 ? l : l << 4));
+    const top = (0, format_ts_1.headSpots)(s);
+    write(top, (0, reed_solomon_ts_1.protect)(head, (0, format_ts_1.headRoom)(s) - head.length), 11);
+    const spots = (0, format_ts_1.dataSpots)(s, heights);
+    const blocks = (0, format_ts_1.blocksOf)(spots.length >> 3);
+    let from = 0;
+    const words = blocks.map(({ size, check }) => {
+        const part = new Uint8Array(size - check);
+        part.set(bytes.subarray(from, from + part.length));
+        from += part.length;
+        return (0, reed_solomon_ts_1.protect)(part, check);
+    });
+    // One byte of each block in turn: a stain then hurts every block a little.
+    const mixed = [];
+    for (let i = 0; i < 255; i++)
+        for (const w of words)
+            if (i < w.length)
+                mixed.push(w[i]);
+    write(spots, Uint8Array.from(mixed), 23);
+    return { ...s, heights, dark };
+}
+/** Paints the wave, with its round targets and its white margin. */
+function paintWave(wave, scale) {
+    const cols = (0, format_ts_1.columns)(wave);
+    const lines = (0, format_ts_1.rows)(wave);
+    const width = (cols + format_ts_1.QUIET * 2) * scale;
+    const height = (lines + format_ts_1.QUIET * 2) * scale;
+    const data = new Uint8ClampedArray(width * height).fill(255);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++) {
+            const u = (x + 0.5) / scale - format_ts_1.QUIET;
+            const v = (y + 0.5) / scale - format_ts_1.QUIET;
+            let on = wave.dark[Math.floor(v)]?.[Math.floor(u)] === 1;
+            const far = Math.hypot(Math.min(u, cols - u) - format_ts_1.MARK / 2, Math.min(v, lines - v) - format_ts_1.MARK / 2);
+            if (far < format_ts_1.MARK / 2)
+                on = far < 3 || far >= 5;
+            if (on)
+                data[y * width + x] = 0;
+        }
+    return { width, height, data };
+}
+/**
+ * The bars as an SVG path, one unit per dot, with the white margin included. The
+ * four targets are left out, for apps that prefer to draw them as real circles.
+ */
+function wavePath(wave) {
+    const [w, h] = [(0, format_ts_1.columns)(wave), (0, format_ts_1.rows)(wave)];
+    const inMark = (x, y) => Math.hypot(Math.min(x + 0.5, w - x - 0.5) - format_ts_1.MARK / 2, Math.min(y + 0.5, h - y - 0.5) - format_ts_1.MARK / 2) <
+        format_ts_1.MARK / 2;
+    let d = '';
+    for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+            const from = x;
+            while (x < w && wave.dark[y][x] === 1 && !inMark(x, y))
+                x++;
+            if (x > from)
+                d += `M${from + format_ts_1.QUIET} ${y + format_ts_1.QUIET}h${x - from}v1h${from - x}z`;
+        }
+    return d;
+}
+/** A complete SVG file, already in the size it should have on paper. */
+function waveSvg(wave, ink = '#000', paper = '#fff') {
+    const w = (0, format_ts_1.columns)(wave) + format_ts_1.QUIET * 2;
+    const h = (0, format_ts_1.rows)(wave) + format_ts_1.QUIET * 2;
+    const near = format_ts_1.QUIET + format_ts_1.MARK / 2;
+    const marks = [near, w - near].flatMap(x => [near, h - near].map(y => `<circle cx="${x}" cy="${y}" r="3" fill="${ink}"/>` +
+        `<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="${ink}" stroke-width="2"/>`));
+    const mm = (n) => Number((n * wave.mm).toFixed(2));
+    return (`<svg xmlns="http://www.w3.org/2000/svg" width="${mm(w)}mm" height="${mm(h)}mm" viewBox="0 0 ${w} ${h}">` +
+        `<rect width="${w}" height="${h}" fill="${paper}"/>` +
+        `<path d="${wavePath(wave)}" fill="${ink}" shape-rendering="crispEdges"/>${marks.join('')}</svg>`);
+}
+
+})(all['./write.js'], id => all[id]);
+all['./read.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.readWave = readWave;
+// Finds and reads a wave in an image, even in a photo of a printed page.
+//
+// Four targets in the corners tell where the drawing is, and two rows near the
+// middle hold a known pattern, which the reader follows along the curve of the
+// page. There are two of them so that a scratch over one doesn't prevent reading,
+// and for the same reason it manages when one of the targets is damaged or gone.
+const format_ts_1 = require("./format.js");
+const errors_ts_1 = require("./errors.js");
+const reed_solomon_ts_1 = require("./reed-solomon.js");
+/** Tells ink (1) from paper (0) by comparing each pixel with its surroundings. */
+function inkOf({ width, height, data }) {
+    const sum = new Float64Array((width + 1) * (height + 1));
+    for (let y = 0; y < height; y++) {
+        let line = 0;
+        for (let x = 0; x < width; x++) {
+            line += data[y * width + x];
+            sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + line;
+        }
+    }
+    const reach = Math.round(Math.max(width, height) / 25);
+    const around = (x, y, by) => {
+        const x0 = Math.max(0, x - by);
+        const x1 = Math.min(width, x + by + 1);
+        const y0 = Math.max(0, y - by) * (width + 1);
+        const y1 = Math.min(height, y + by + 1) * (width + 1);
+        const total = sum[y1 + x1] - sum[y0 + x1] - sum[y1 + x0] + sum[y0 + x0];
+        return (total * (width + 1)) / ((x1 - x0) * (y1 - y0));
+    };
+    // Averaging 3 × 3 pixels removes the noise of photos taken in low light.
+    const dark = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+            dark[y * width + x] =
+                around(x, y, 1) < around(x, y, reach) * 0.88 ? 1 : 0;
+    return dark;
+}
+/** Looks for targets: dark and light runs in a 1:1:3:1:1 ratio, crosswise. */
+function findMarks({ width, height }, dark) {
+    const fits = (r) => {
+        const all = r[0] + r[1] + r[2] + r[3] + r[4];
+        const unit = all / 7;
+        return (unit >= 2 &&
+            Math.abs(r[2] - 3 * unit) < 1.2 * unit &&
+            [0, 1, 3, 4].every(i => Math.abs(r[i] - unit) < 0.6 * unit));
+    };
+    /** Measures the five runs starting from a pixel inside the core. */
+    const cross = (x, y, dx, dy) => {
+        const walk = (sign) => {
+            const out = [0, 0, 0];
+            let i = sign > 0 ? 0 : 1;
+            for (let part = 0; part < 3; part++)
+                for (;; i++) {
+                    const px = x + dx * i * sign;
+                    const py = y + dy * i * sign;
+                    if (px < 0 || py < 0 || px >= width || py >= height)
+                        break;
+                    if (dark[py * width + px] !== (part === 1 ? 0 : 1))
+                        break;
+                    if (++out[part] > width)
+                        break;
+                }
+            return out;
+        };
+        const a = walk(-1);
+        const b = walk(1);
+        const runs = [a[2], a[1], a[0] + b[0], b[1], b[2]];
+        if (!fits(runs))
+            return null;
+        return {
+            shift: (b[0] - 1 - a[0] + (b[0] + b[1] + b[2] - 1 - a[0] - a[1] - a[2])) / 4,
+            size: runs.reduce((s, v) => s + v, 0),
+        };
+    };
+    const marks = [];
+    for (let y = 0; y < height; y++) {
+        const runs = [0, 0, 0, 0, 0];
+        let color = 0;
+        for (let x = 0; x <= width; x++) {
+            const now = x < width ? dark[y * width + x] : 2;
+            if (now === color) {
+                runs[4]++;
+                continue;
+            }
+            if (color === 1 && fits(runs)) {
+                const px = Math.round(x - runs[4] - runs[3] - runs[2] / 2);
+                const down = cross(px, y, 0, 1);
+                if (down) {
+                    const py = Math.round(y + down.shift);
+                    const side = cross(px, py, 1, 0);
+                    const slant = side && cross(px, py, 1, 1);
+                    if (side &&
+                        slant &&
+                        Math.max(side.size / down.size, down.size / side.size) < 1.7) {
+                        const [cx, cy] = [px + side.shift, y + down.shift];
+                        const size = (side.size + down.size) / 2;
+                        const near = marks.find(m => Math.hypot(m.x - cx, m.y - cy) < size / 4);
+                        if (near) {
+                            near.x = (near.x * near.hits + cx) / (near.hits + 1);
+                            near.y = (near.y * near.hits + cy) / (near.hits + 1);
+                            near.hits++;
+                        }
+                        else
+                            marks.push({ x: cx, y: cy, size, hits: 1 });
+                    }
+                }
+            }
+            runs.shift();
+            runs.push(1);
+            color = now;
+        }
+    }
+    return marks.sort((a, b) => b.hits - a.hits).slice(0, 9);
+}
+// Points of a target around its center: core, white ring, dark ring, outside.
+const TARGET = [
+    [0, 1, 1],
+    [1.2, 6, 1],
+    [2.2, 9, 1],
+    [4, 16, 0],
+    [6, 20, 1],
+    [8, 20, 0],
+].flatMap(([far, count, dark]) => Array.from({ length: count }, (_, i) => {
+    const turn = ((i + 0.5) / count) * 2 * Math.PI;
+    return { x: far * Math.cos(turn), y: far * Math.sin(turn), dark };
+}));
+/** Looks for damaged targets: it is enough that most of the shape matches. */
+function seekMarks({ width, height }, dark, cell) {
+    const step = Math.max(1, Math.round(cell / 2));
+    const spots = TARGET.map(t => ({
+        at: Math.round(t.y * cell) * width + Math.round(t.x * cell),
+        dark: t.dark,
+    }));
+    const edge = Math.ceil(8 * cell) + 1;
+    const allowed = TARGET.length * 0.27;
+    const found = [];
+    for (let y = edge; y < height - edge; y += step)
+        for (let x = edge; x < width - edge; x += step) {
+            let wrong = 0;
+            for (const t of spots)
+                if (dark[y * width + x + t.at] !== t.dark && ++wrong > allowed)
+                    break;
+            if (wrong <= allowed)
+                found.push({ x, y, size: cell * format_ts_1.MARK, hits: 1, wrong });
+        }
+    found.sort((a, b) => a.wrong - b.wrong);
+    const marks = [];
+    for (const spot of found) {
+        if (marks.some(m => Math.hypot(m.x - spot.x, m.y - spot.y) < spot.size / 2))
+            continue;
+        // The center is the mean of the nearby places that matched as well.
+        const same = found.filter(f => f.wrong <= spot.wrong + 1 &&
+            Math.hypot(f.x - spot.x, f.y - spot.y) < cell * 1.5);
+        const mean = (axis) => same.reduce((sum, f) => sum + f[axis], 0) / same.length;
+        marks.push({ ...spot, x: mean('x'), y: mean('y') });
+        if (marks.length === 9)
+            break;
+    }
+    return marks;
+}
+function solve(m) {
+    const n = m.length;
+    for (let i = 0; i < n; i++) {
+        let best = i;
+        for (let j = i + 1; j < n; j++)
+            if (Math.abs(m[j][i]) > Math.abs(m[best][i]))
+                best = j;
+        [m[i], m[best]] = [m[best], m[i]];
+        if (Math.abs(m[i][i]) < 1e-12)
+            return null;
+        for (let j = 0; j < n; j++) {
+            if (j === i)
+                continue;
+            const f = m[j][i] / m[i][i];
+            for (let k = i; k <= n; k++)
+                m[j][k] -= f * m[i][k];
+        }
+    }
+    return m.map((line, i) => line[n] / line[i]);
+}
+/** The perspective that takes the four targets to their places in the photo. */
+function perspective(from, to) {
+    const h = solve(from.flatMap(([u, v], i) => {
+        const [x, y] = to[i];
+        return [
+            [u, v, 1, 0, 0, 0, -u * x, -v * x, x],
+            [0, 0, 0, u, v, 1, -u * y, -v * y, y],
+        ];
+    }));
+    if (!h)
+        return null;
+    return (u, v) => {
+        const w = h[6] * u + h[7] * v + 1;
+        return [(h[0] * u + h[1] * v + h[2]) / w, (h[3] * u + h[4] * v + h[5]) / w];
+    };
+}
+/** How white the paper is in each region, to cancel shadows and uneven light. */
+function whiteness({ width, height, data }, cell) {
+    const step = Math.max(8, Math.round(cell * 7));
+    const cols = Math.ceil(width / step);
+    const lines = Math.ceil(height / step);
+    const raw = new Float32Array(cols * lines);
+    for (let j = 0; j < lines; j++)
+        for (let i = 0; i < cols; i++) {
+            const some = [];
+            const hop = Math.max(1, Math.floor(step / 14));
+            for (let y = j * step; y < Math.min(height, (j + 1) * step); y += hop)
+                for (let x = i * step; x < Math.min(width, (i + 1) * step); x += hop)
+                    some.push(data[y * width + x]);
+            some.sort((a, b) => a - b);
+            raw[j * cols + i] = some[Math.floor(some.length * 0.93)] || 1;
+        }
+    const get = (i, j) => raw[Math.max(0, Math.min(lines - 1, j)) * cols +
+        Math.max(0, Math.min(cols - 1, i))];
+    return (x, y) => {
+        const u = x / step - 0.5;
+        const v = y / step - 0.5;
+        const i = Math.floor(u);
+        const j = Math.floor(v);
+        const [a, b] = [u - i, v - j];
+        return ((get(i, j) * (1 - a) + get(i + 1, j) * a) * (1 - b) +
+            (get(i, j + 1) * (1 - a) + get(i + 1, j + 1) * a) * b);
+    };
+}
+/** The centers of the four targets, in dots of the drawing. */
+function cornersOf(s) {
+    const m = format_ts_1.MARK / 2;
+    const right = (0, format_ts_1.columns)(s) - m;
+    const down = s.half + 0.5 - m;
+    return [
+        [m, -down],
+        [right, -down],
+        [right, down],
+        [m, down],
+    ];
+}
+/**
+ * Finds where a missing target would be: the place that makes the guide rows at
+ * that end match the pattern. `corners` already holds a first guess for it.
+ */
+function guessCorner({ width, height, data }, corners, lost, s, white) {
+    const from = cornersOf(s);
+    const known = corners[3 - lost]; // the other target at the same end
+    const cell = Math.hypot(corners[0][0] - corners[1][0], corners[0][1] - corners[1][1]) /
+        ((0, format_ts_1.columns)(s) - format_ts_1.MARK);
+    const reach = Math.ceil((0, format_ts_1.columns)(s) * 0.12);
+    const [cx, cy] = corners[lost];
+    // The brightness of the paper at that end, to compare tones with.
+    const light = white((known[0] + cx) / 2, (known[1] + cy) / 2);
+    const far = lost === 1 || lost === 2;
+    let best = { fit: 0, at: corners[lost] };
+    for (let ey = -reach; ey <= reach; ey++)
+        for (let ex = -reach; ex <= reach; ex++) {
+            const at = [cx + ex * cell, cy + ey * cell];
+            const place = perspective(from, corners.map((c, i) => (i === lost ? at : c)));
+            if (!place)
+                continue;
+            let fit = 0;
+            format_ts_1.GUIDES.forEach((r, line) => {
+                let [on, off] = [0, 0];
+                for (let k = 0; k < 10; k++) {
+                    const b = far ? s.bars - 1 - k : k;
+                    for (let i = 0; i < format_ts_1.BAR; i++) {
+                        const [x, y] = place(b * format_ts_1.STEP + i + 0.5, r);
+                        const [px, py] = [Math.floor(x), Math.floor(y)];
+                        if (px < 0 || py < 0 || px >= width || py >= height)
+                            continue;
+                        const tone = Math.min(1, data[py * width + px] / light);
+                        if ((0, format_ts_1.guideAt)(line, b, i))
+                            on += 1 - tone;
+                        else
+                            off += 1 - tone;
+                    }
+                }
+                fit += on - off;
+            });
+            if (fit > best.fit)
+                best = { fit, at };
+        }
+    return corners.map((c, i) => (i === lost ? best.at : c));
+}
+/** Reads the drawing, assuming that the targets are at those four points. */
+function readAt(image, corners, s, white) {
+    const cols = (0, format_ts_1.columns)(s);
+    const { width, height, data } = image;
+    const place = perspective(cornersOf(s), corners);
+    if (!place)
+        return null;
+    // Here u is the column and v the row, with zero at the center of the middle row.
+    const pixel = (x, y) => {
+        const i = Math.floor(x);
+        const j = Math.floor(y);
+        if (i < 0 || j < 0 || i + 1 >= width || j + 1 >= height)
+            return 255;
+        const [a, b] = [x - i, y - j];
+        const k = j * width + i;
+        return ((data[k] * (1 - a) + data[k + 1] * a) * (1 - b) +
+            (data[k + width] * (1 - a) + data[k + width + 1] * a) * b);
+    };
+    /** The tone of a dot: close to 1 on paper and to 0 on ink. */
+    const tone = (u, v) => {
+        let total = 0;
+        for (const [a, b] of [
+            [-0.2, -0.2],
+            [0.2, -0.2],
+            [-0.2, 0.2],
+            [0.2, 0.2],
+        ]) {
+            const [x, y] = place(u + a, v + b);
+            total += pixel(x - 0.5, y - 0.5);
+        }
+        const [x, y] = place(u, v);
+        return total / 4 / white(x, y);
+    };
+    // Halfway between paper and ink, measured on the header rows.
+    const probe = [];
+    for (let b = 0; b < s.bars; b += b === 5 ? s.bars - 11 : 1)
+        for (let i = 0; i < format_ts_1.BAR; i++)
+            for (let r = -format_ts_1.CORE; r <= format_ts_1.CORE; r++)
+                probe.push(tone(b * format_ts_1.STEP + i + 0.5, r));
+    probe.sort((a, b) => a - b);
+    const ink = probe[Math.floor(probe.length * 0.12)];
+    const half = (ink + probe[Math.floor(probe.length * 0.88)]) / 2;
+    /** How well the bar matches the guide pattern when shifted by this much. */
+    const guideFit = (b, dx, dy) => {
+        let fit = 0;
+        for (let line = 0; line < 2; line++)
+            for (let i = 0; i < format_ts_1.BAR; i++) {
+                const gap = tone(b * format_ts_1.STEP + i + 0.5 + dx, format_ts_1.GUIDES[line] + dy) - half;
+                fit += ((0, format_ts_1.guideAt)(line, b, i) ? -gap : gap) / 2;
+            }
+        return fit;
+    };
+    const openness = (b, dx, dy) => {
+        let open = 0;
+        for (let r = -format_ts_1.CORE - 1; r <= format_ts_1.CORE + 1; r++) {
+            if (Math.abs(r) < format_ts_1.CORE)
+                for (let i = 0; i < format_ts_1.BAR; i++)
+                    open += Math.abs(tone(b * format_ts_1.STEP + i + 0.5 + dx, r + dy) - half);
+            open += tone(b * format_ts_1.STEP + format_ts_1.BAR + 0.5 + dx, r + dy) - half;
+        }
+        return open;
+    };
+    // Starts at both ends, where the targets leave little doubt, and follows the
+    // curve of the page to the middle.
+    const dx = new Float64Array(s.bars);
+    const dy = new Float64Array(s.bars);
+    let agree = 0;
+    for (const side of [1, -1]) {
+        const first = side > 0 ? 0 : s.bars - 1;
+        let best = { fit: -Infinity, x: 0, y: 0, slopeX: 0, slope: 0 };
+        for (let x = -1; x <= 1; x += 0.4)
+            for (let y = -1.5; y <= 1.5; y += 0.3)
+                for (let slope = -1.2; slope <= 1.2; slope += 0.2)
+                    for (let slopeX = -0.6; slopeX <= 0.6; slopeX += 0.2) {
+                        let fit = 0;
+                        for (let k = 0; k < 6; k++)
+                            fit += guideFit(first + k * side, x + slopeX * k, y + slope * k);
+                        if (fit > best.fit)
+                            best = { fit, x, y, slopeX, slope };
+                    }
+        agree += best.fit;
+        let [slopeX, slopeY] = [best.slopeX, best.slope];
+        let [x, y] = [best.x - slopeX, best.y - slopeY];
+        for (let k = 0; k < Math.ceil(s.bars / 2); k++) {
+            const b = first + k * side;
+            const [px, py] = [x + slopeX, y + slopeY];
+            let top = { fit: -Infinity, x: px, y: py };
+            for (let ex = -0.4; ex <= 0.41; ex += 0.2)
+                for (let ey = -0.6; ey <= 0.61; ey += 0.15) {
+                    const next = b + side;
+                    const fit = guideFit(b, px + ex, py + ey) +
+                        guideFit(next, px + ex + slopeX, py + ey + slopeY) +
+                        0.35 * openness(b, px + ex, py + ey) -
+                        0.8 * (ex * ex + ey * ey);
+                    if (fit > top.fit)
+                        top = { fit, x: px + ex, y: py + ey };
+                }
+            // There is nothing to follow under a stain, so it keeps its course.
+            const clear = (guideFit(b, top.x, top.y) +
+                guideFit(b + side, top.x + slopeX, top.y + slopeY)) /
+                (2 * format_ts_1.BAR * (half - ink));
+            const trust = Math.max(0, Math.min(1, (clear - 0.2) / 0.25));
+            const [gx, gy] = [trust * (top.x - px), trust * (top.y - py)];
+            x = px + 0.6 * gx;
+            y = py + 0.7 * gy;
+            slopeX += 0.15 * gx;
+            slopeY += 0.25 * gy;
+            dx[b] = x;
+            dy[b] = y;
+        }
+    }
+    // Goes on only if the guide pattern is really there.
+    const right = format_ts_1.GUIDES.map((r, line) => {
+        let count = 0;
+        for (let b = 0; b < s.bars; b++)
+            for (let i = 0; i < format_ts_1.BAR; i++)
+                if (tone(b * format_ts_1.STEP + i + 0.5 + dx[b], r + dy[b]) < half ===
+                    !!(0, format_ts_1.guideAt)(line, b, i))
+                    count++;
+        return count;
+    });
+    const match = Math.max(...right) / (s.bars * format_ts_1.BAR);
+    if (match < 0.72)
+        return { match, agree };
+    const unpack = (count, spots, seed, v) => {
+        const roll = (0, format_ts_1.dice)(seed);
+        const words = new Uint8Array(count);
+        const sure = new Float32Array(count).fill(1);
+        for (let i = 0; i < count * 8; i++) {
+            const value = v(spots[i]);
+            const bit = (value < 0 ? 1 : 0) ^ ((roll() >>> 9) & 1);
+            words[i >> 3] |= bit << (7 - (i & 7));
+            sure[i >> 3] = Math.min(sure[i >> 3], Math.abs(value));
+        }
+        return { words, sure };
+    };
+    const mend = (word, sure, check) => {
+        const order = sure.map((_, i) => i).sort((a, b) => sure[a] - sure[b]);
+        for (const share of [0, 0.3, 0.5, 0.7]) {
+            const fixed = (0, reed_solomon_ts_1.repair)(word, check, order.slice(0, Math.floor(check * share)));
+            if (fixed)
+                return fixed;
+        }
+        return null;
+    };
+    const top = (0, format_ts_1.headSpots)(s);
+    const count = (0, format_ts_1.headRoom)(s);
+    const raw = unpack(count, top, 11, ([x, r]) => {
+        const b = Math.floor(x / format_ts_1.STEP);
+        return tone(x + 0.5 + dx[b], r + dy[b]) - half;
+    });
+    const spare = count - (0, format_ts_1.headSize)(s);
+    let head = mend(raw.words, [...raw.sure], spare);
+    // A horizontal scratch wipes out whole rows: tries without one, two or three.
+    const lines = format_ts_1.CORE * 2 - 1;
+    const each = (s.bars * format_ts_1.BAR) / 8;
+    for (let n = 1; n <= 3 && !head; n++)
+        for (let r = 0; r + n <= lines && !head; r++) {
+            const doubt = [];
+            for (let i = Math.floor(r * each); i < Math.min(count, (r + n) * each); i++)
+                doubt.push(i);
+            if (doubt.length <= spare)
+                head = (0, reed_solomon_ts_1.repair)(raw.words, spare, doubt);
+        }
+    if (!head)
+        return { match, agree };
+    const heights = Array.from({ length: s.bars }, (_, b) => (0, format_ts_1.heightOf)(s, b, b & 1 ? head[format_ts_1.HEAD + (b >> 1)] & 15 : head[format_ts_1.HEAD + (b >> 1)] >> 4));
+    // From the middle outwards, band by band, corrects the shift that is left.
+    const BAND = 6;
+    const bands = Math.ceil((s.half + 1) / BAND);
+    const shift = {};
+    for (const side of [1, -1]) {
+        let [ax, ay] = [dx, dy];
+        let [bx, by] = [dx, dy];
+        for (let k = 0; k < bands; k++) {
+            const px = ax.map((v, b) => v + 0.7 * (v - bx[b]));
+            const py = ay.map((v, b) => v + 0.7 * (v - by[b]));
+            const fixes = heights.map((h, b) => {
+                const lines = [];
+                for (let i = 0; i < BAND; i++)
+                    if (k * BAND + i + 1 < h)
+                        lines.push((k * BAND + i + 1) * side);
+                if (lines.length < 3)
+                    return null;
+                let best = { fit: -Infinity, x: 0, y: 0 };
+                for (let ex = -0.4; ex <= 0.41; ex += 0.2)
+                    for (let ey = -0.4; ey <= 0.41; ey += 0.2) {
+                        let fit = -1.5 * (ex * ex + ey * ey);
+                        for (const r of lines) {
+                            for (let i = 0; i < format_ts_1.BAR; i++)
+                                fit += Math.abs(tone(b * format_ts_1.STEP + i + 0.5 + px[b] + ex, r + py[b] + ey) - half);
+                            fit +=
+                                tone(b * format_ts_1.STEP + format_ts_1.BAR + 0.5 + px[b] + ex, r + py[b] + ey) +
+                                    tone(b * format_ts_1.STEP - 0.5 + px[b] + ex, r + py[b] + ey) -
+                                    2 * half;
+                        }
+                        if (fit > best.fit)
+                            best = { fit, x: ex, y: ey };
+                    }
+                return best;
+            });
+            const smooth = (axis) => Float64Array.from(heights, (_, b) => {
+                let [total, weight] = [0, 0.3];
+                for (let i = -3; i <= 3; i++) {
+                    const fix = fixes[b + i];
+                    if (!fix)
+                        continue;
+                    const w = 1 / (1 + Math.abs(i));
+                    total += w * fix[axis];
+                    weight += w;
+                }
+                return total / weight;
+            });
+            const [fx, fy] = [smooth('x'), smooth('y')];
+            const nx = px.map((v, b) => v + fx[b]);
+            const ny = py.map((v, b) => v + fy[b]);
+            shift[`${side * (k + 1)}`] = [nx, ny];
+            [bx, by] = [ax, ay];
+            [ax, ay] = [nx, ny];
+        }
+    }
+    // A grid with the tone of every dot, surrounded by white that is known.
+    const wide = cols + 2;
+    const grid = new Float32Array(wide * ((0, format_ts_1.rows)(s) + 2));
+    const cellAt = (x, r) => (r + s.half + 1) * wide + x + 1;
+    const known = new Int8Array(grid.length);
+    heights.forEach((h, b) => {
+        for (let r = -h - 1; r <= h + 1; r++) {
+            const k = Math.max(1, Math.ceil(Math.abs(r) / BAND)) * (r < 0 ? -1 : 1);
+            const [sx, sy] = shift[`${k}`] ?? shift[`${bands * Math.sign(k)}`];
+            for (let i = b ? 0 : -1; i <= format_ts_1.BAR; i++) {
+                const x = b * format_ts_1.STEP + i;
+                const t = tone(x + 0.5 + sx[b], r + sy[b]) - half;
+                grid[cellAt(x, r)] = t;
+                const trim = Math.abs(r) === h && (i === 0 || i === format_ts_1.BAR - 1);
+                if (i < 0 || i === format_ts_1.BAR || Math.abs(r) > h || trim)
+                    known[cellAt(x, r)] = 1;
+            }
+        }
+    });
+    // Where the next bar is shorter nothing was measured: that is paper.
+    const paper = 1 - half;
+    const seen = Uint8Array.from(grid, v => (v ? 1 : 0));
+    grid.forEach((_, i) => {
+        if (!seen[i])
+            grid[i] = paper;
+    });
+    // Learns how much each dot blurs into its neighbours here and undoes it.
+    const spots = (0, format_ts_1.dataSpots)(s, heights);
+    const near = [
+        -wide - 1,
+        -wide,
+        -wide + 1,
+        -1,
+        0,
+        1,
+        wide - 1,
+        wide,
+        wide + 1,
+    ];
+    let clean = grid;
+    for (let turn = 0; turn < 3; turn++) {
+        const table = Array.from({ length: 10 }, () => new Array(11).fill(0));
+        for (const [x, r] of spots) {
+            const c = cellAt(x, r);
+            const goal = clean[c] < 0 ? -1 : 1;
+            const line = [...near.map(n => grid[c + n]), 1, goal];
+            for (let i = 0; i < 10; i++)
+                for (let j = 0; j < 11; j++)
+                    table[i][j] += line[i] * line[j];
+        }
+        for (let i = 0; i < 10; i++)
+            table[i][i] += spots.length * 1e-3;
+        const w = solve(table);
+        if (!w)
+            break;
+        const next = grid.slice();
+        for (const [x, r] of spots) {
+            const c = cellAt(x, r);
+            next[c] = near.reduce((sum, n, i) => sum + w[i] * grid[c + n], w[9]);
+        }
+        clean = next;
+    }
+    const room = spots.length >> 3;
+    const got = unpack(room, spots, 23, ([x, r]) => clean[cellAt(x, r)]);
+    const blocks = (0, format_ts_1.blocksOf)(room);
+    const words = blocks.map(b => new Uint8Array(b.size));
+    const sure = blocks.map(b => new Array(b.size).fill(0));
+    let from = 0;
+    for (let i = 0; i < 255; i++)
+        blocks.forEach((b, j) => {
+            if (i >= b.size)
+                return;
+            words[j][i] = got.words[from];
+            sure[j][i] = got.sure[from++];
+        });
+    const parts = [];
+    let mended = 0;
+    let broken = 0;
+    blocks.forEach((b, j) => {
+        const fixed = mend(words[j], sure[j], b.check);
+        if (!fixed)
+            broken++;
+        else {
+            (0, reed_solomon_ts_1.protect)(fixed, b.check).forEach((v, i) => {
+                if (v !== words[j][i])
+                    mended++;
+            });
+            parts.push(...fixed);
+        }
+    });
+    if (broken)
+        return { match, agree, broken, blocks: blocks.length };
+    const bytes = Uint8Array.from(parts).subarray(0, (head[1] << 8) | head[2]);
+    if ((0, format_ts_1.checksum)(bytes) !== ((head[3] << 8) | head[4]))
+        return { match, agree };
+    return { match, agree, kind: head[0], bytes, mended, room, size: s };
+}
+/** Sorts the points clockwise around their center. */
+function around(marks) {
+    const cx = marks.reduce((sum, m) => sum + m.x, 0) / marks.length;
+    const cy = marks.reduce((sum, m) => sum + m.y, 0) / marks.length;
+    return [...marks].sort((p, q) => Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx));
+}
+const alike = (marks) => {
+    const sizes = marks.map(m => m.size);
+    return Math.max(...sizes) <= 2 * Math.min(...sizes);
+};
+const cellOf = (marks) => marks.reduce((sum, m) => sum + m.size, 0) / marks.length / format_ts_1.MARK;
+const cornerTurn = (p, q, o) => (q[0] - p[0]) * (o[1] - q[1]) - (q[1] - p[1]) * (o[0] - q[0]);
+/** Groups of four targets that could be the corners, largest first. */
+function foursOf(marks) {
+    const tries = [];
+    const n = marks.length;
+    for (let a = 0; a < n; a++)
+        for (let b = a + 1; b < n; b++)
+            for (let c = b + 1; c < n; c++)
+                for (let d = c + 1; d < n; d++) {
+                    const four = around([marks[a], marks[b], marks[c], marks[d]]);
+                    if (!alike(four))
+                        continue;
+                    const corners = four.map((m) => [m.x, m.y]);
+                    const turns = corners.map((p, i) => cornerTurn(p, corners[(i + 1) % 4], corners[(i + 2) % 4]));
+                    if (turns.some(t => t <= 0))
+                        continue;
+                    tries.push({
+                        corners,
+                        area: turns.reduce((sum, t) => sum + t, 0),
+                        cell: cellOf(four),
+                    });
+                }
+    return tries.sort((a, b) => b.area - a.area).slice(0, 12);
+}
+/** Groups of three targets, with a guess for the fourth, which is missing. */
+function threesOf(marks) {
+    const tries = [];
+    const n = marks.length;
+    for (let a = 0; a < n; a++)
+        for (let b = a + 1; b < n; b++)
+            for (let c = b + 1; c < n; c++) {
+                const three = around([marks[a], marks[b], marks[c]]);
+                if (!alike(three))
+                    continue;
+                const p = three.map((m) => [m.x, m.y]);
+                const area = cornerTurn(p[0], p[1], p[2]);
+                // The missing corner is opposite the angle that is closest to square.
+                const straight = p.map((q, i) => {
+                    const [u, v] = [p[(i + 1) % 3], p[(i + 2) % 3]];
+                    const [ux, uy] = [u[0] - q[0], u[1] - q[1]];
+                    const [vx, vy] = [v[0] - q[0], v[1] - q[1]];
+                    return (Math.abs(ux * vx + uy * vy) /
+                        (Math.hypot(ux, uy) * Math.hypot(vx, vy)));
+                });
+                const i = straight.indexOf(Math.min(...straight));
+                if (area <= 0 || straight[i] > 0.6)
+                    continue;
+                const [q, u, v] = [p[i], p[(i + 1) % 3], p[(i + 2) % 3]];
+                tries.push({
+                    corners: [q, u, [u[0] + v[0] - q[0], u[1] + v[1] - q[1]], v],
+                    area,
+                    cell: cellOf(three),
+                    lost: 2,
+                });
+            }
+    return tries.sort((a, b) => b.area - a.area).slice(0, 4);
+}
+/**
+ * Finds and reads a wave in an image, clean or photographed. Throws a `WaveError`
+ * when there is none or when it can't be read. `trace` receives debugging notes.
+ */
+function readWave(image, trace) {
+    let broken = false;
+    const attempt = ({ corners, cell, lost }) => {
+        const white = whiteness(image, cell);
+        const side = (i) => Math.hypot(corners[i][0] - corners[(i + 1) % 4][0], corners[i][1] - corners[(i + 1) % 4][1]);
+        for (let turn = 0; turn < 4; turn++) {
+            const long = side(turn) + side((turn + 2) % 4);
+            const short = side((turn + 1) % 4) + side((turn + 3) % 4);
+            const turned = [0, 1, 2, 3].map(i => corners[(i + turn) % 4]);
+            for (const s of format_ts_1.WAVE_SIZES) {
+                const shape = ((0, format_ts_1.columns)(s) - format_ts_1.MARK) / ((0, format_ts_1.rows)(s) - format_ts_1.MARK);
+                const seen = long / short / shape;
+                if (seen < 0.6 || seen > 1.7)
+                    continue;
+                const four = lost === undefined
+                    ? turned
+                    : guessCorner(image, turned, (lost - turn + 4) % 4, s, white);
+                const read = readAt(image, four, s, white);
+                if (!read)
+                    continue;
+                trace?.(`${s.bars} bars, turn ${turn}, missing ${lost ?? 'none'}: ${JSON.stringify({ ...read, bytes: undefined })}`);
+                if (read.bytes) {
+                    const { kind, bytes, mended, room, size } = read;
+                    return { kind, bytes, mended, room, size };
+                }
+                if (read.match >= 0.72)
+                    broken = true;
+            }
+        }
+        return null;
+    };
+    const first = (list, run) => {
+        for (const item of list) {
+            const read = run(item);
+            if (read)
+                return read;
+        }
+        return null;
+    };
+    const dark = inkOf(image);
+    const strict = findMarks(image, dark);
+    trace?.(`targets: ${JSON.stringify(strict)}`);
+    const easy = first(foursOf(strict), attempt);
+    if (easy)
+        return easy;
+    // Some target is damaged: searches again, tolerating defects.
+    const cells = strict.length
+        ? [strict[0].size / format_ts_1.MARK]
+        : [2.5, 3.2, 4, 5, 6.3, 8, 10];
+    for (const cell of cells) {
+        const marks = seekMarks(image, dark, cell);
+        trace?.(`damaged targets: ${JSON.stringify(marks)}`);
+        const read = first(foursOf(marks), attempt) ?? first(threesOf(marks), attempt);
+        if (read)
+            return read;
+    }
+    throw broken
+        ? new errors_ts_1.WaveError('unreadable', 'Found a wave, but too much of it is missing')
+        : new errors_ts_1.WaveError('not-found', 'There is no wave in this image');
+}
+
+})(all['./read.js'], id => all[id]);
+all['./index.js'] = {};
+((exports, require) => {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.waveSvg = exports.wavePath = exports.waveCapacity = exports.paintWave = exports.makeWave = exports.levelsOf = exports.toWav = exports.RATE = exports.encodeVoice = exports.decodeVoice = exports.readWave = exports.toOgg = exports.fromOgg = exports.WaveError = exports.WAVE_SIZES = exports.rows = exports.QUIET = exports.MARK = exports.columns = exports.OPUS = exports.VOICE = void 0;
+exports.writeVoice = writeVoice;
+exports.readSound = readSound;
+// Prints a voice as a sound wave and plays it back from a photo of the page.
+const format_ts_1 = require("./format.js");
+const opus_ts_1 = require("./opus.js");
+const read_ts_1 = require("./read.js");
+const voice_ts_1 = require("./voice.js");
+const wav_ts_1 = require("./wav.js");
+const write_ts_1 = require("./write.js");
+/** The bytes are speech compressed by `encodeVoice`. */
+exports.VOICE = 1;
+/** The bytes are Opus packets, as `fromOgg` returns them. */
+exports.OPUS = 2;
+/** Turns a recording (mono, 16 kHz, from -1 to 1) into a wave ready to print. */
+function writeVoice(samples, size = format_ts_1.WAVE_SIZES[1]) {
+    const levels = (0, write_ts_1.levelsOf)(samples, size);
+    const bytes = (0, voice_ts_1.encodeVoice)(samples, (0, write_ts_1.waveCapacity)(size, levels));
+    return (0, write_ts_1.makeWave)(exports.VOICE, bytes, size, levels);
+}
+/** Finds the wave in an image and gives back the sound that it holds. */
+function readSound(image) {
+    const reading = (0, read_ts_1.readWave)(image);
+    if (reading.kind === exports.VOICE)
+        return {
+            file: (0, wav_ts_1.toWav)((0, voice_ts_1.decodeVoice)(reading.bytes)),
+            type: 'audio/wav',
+            reading,
+        };
+    if (reading.kind === exports.OPUS)
+        return { file: (0, opus_ts_1.toOgg)(reading.bytes), type: 'audio/ogg', reading };
+    throw new Error(`This wave holds data of kind ${reading.kind}, not a sound`);
+}
+var format_ts_2 = require("./format.js");
+Object.defineProperty(exports, "columns", { enumerable: true, get: function () { return format_ts_2.columns; } });
+Object.defineProperty(exports, "MARK", { enumerable: true, get: function () { return format_ts_2.MARK; } });
+Object.defineProperty(exports, "QUIET", { enumerable: true, get: function () { return format_ts_2.QUIET; } });
+Object.defineProperty(exports, "rows", { enumerable: true, get: function () { return format_ts_2.rows; } });
+Object.defineProperty(exports, "WAVE_SIZES", { enumerable: true, get: function () { return format_ts_2.WAVE_SIZES; } });
+var errors_ts_1 = require("./errors.js");
+Object.defineProperty(exports, "WaveError", { enumerable: true, get: function () { return errors_ts_1.WaveError; } });
+var opus_ts_2 = require("./opus.js");
+Object.defineProperty(exports, "fromOgg", { enumerable: true, get: function () { return opus_ts_2.fromOgg; } });
+Object.defineProperty(exports, "toOgg", { enumerable: true, get: function () { return opus_ts_2.toOgg; } });
+var read_ts_2 = require("./read.js");
+Object.defineProperty(exports, "readWave", { enumerable: true, get: function () { return read_ts_2.readWave; } });
+var voice_ts_2 = require("./voice.js");
+Object.defineProperty(exports, "decodeVoice", { enumerable: true, get: function () { return voice_ts_2.decodeVoice; } });
+Object.defineProperty(exports, "encodeVoice", { enumerable: true, get: function () { return voice_ts_2.encodeVoice; } });
+Object.defineProperty(exports, "RATE", { enumerable: true, get: function () { return voice_ts_2.RATE; } });
+var wav_ts_2 = require("./wav.js");
+Object.defineProperty(exports, "toWav", { enumerable: true, get: function () { return wav_ts_2.toWav; } });
+var write_ts_2 = require("./write.js");
+Object.defineProperty(exports, "levelsOf", { enumerable: true, get: function () { return write_ts_2.levelsOf; } });
+Object.defineProperty(exports, "makeWave", { enumerable: true, get: function () { return write_ts_2.makeWave; } });
+Object.defineProperty(exports, "paintWave", { enumerable: true, get: function () { return write_ts_2.paintWave; } });
+Object.defineProperty(exports, "waveCapacity", { enumerable: true, get: function () { return write_ts_2.waveCapacity; } });
+Object.defineProperty(exports, "wavePath", { enumerable: true, get: function () { return write_ts_2.wavePath; } });
+Object.defineProperty(exports, "waveSvg", { enumerable: true, get: function () { return write_ts_2.waveSvg; } });
+
+})(all['./index.js'], id => all[id]);
+const voice = all['./index.js'];
+        const TEXTS = {
+  pt: {
+    title: 'Ouça a voz que está na página',
+    intro:
+      'Fotografe a onda sonora impressa de perto, com a página bem aberta e as quatro bolinhas dos cantos aparecendo, e escolha a foto aqui embaixo.',
+    pick: 'Escolher a foto',
+    save: 'Guardar o áudio',
+    private:
+      'A foto não sai deste aparelho, porque tudo acontece dentro desta página, que também funciona sem internet. Se você guardar uma cópia dela, vai poder ouvir os seus livros mesmo que este site deixe de existir.',
+    reading: 'Lendo a foto…',
+    ready: 'Pronto, é só tocar para ouvir.',
+    'not-found':
+      'Não achei uma onda nesta foto. Tente de novo mais de perto, com as quatro bolinhas dos cantos dentro do quadro.',
+    unreadable:
+      'Achei a onda, mas não consegui ler tudo. Uma foto mais nítida, com luz por igual e a página bem esticada, costuma resolver.',
+    broken:
+      'Este aparelho não conseguiu abrir a imagem. Tente com uma foto em JPEG ou PNG.',
+    unknown:
+      'Esta onda guarda alguma coisa que não é um som, e esta página não sabe abrir.',
+  },
+  en: {
+    title: 'Listen to the voice on the page',
+    intro:
+      'Take a close photo of the printed sound wave, with the page lying open and the round marks in all four corners showing, and then choose it below.',
+    pick: 'Choose the photo',
+    save: 'Save the audio',
+    private:
+      'The photo never leaves this device, because everything happens inside this page, which also works offline. If you keep a copy of it, you will be able to listen to your books even if this site is gone one day.',
+    reading: 'Reading the photo…',
+    ready: 'It’s ready, just press play.',
+    'not-found':
+      'I couldn’t find a wave in this photo. Try again from a little closer, keeping all four corner marks inside the frame.',
+    unreadable:
+      'The wave is there, but I couldn’t read all of it. A sharper photo, with even light and the page held flat, usually does it.',
+    broken:
+      'This device couldn’t open the image. Try a JPEG or PNG photo instead.',
+    unknown:
+      'This wave holds something other than a sound, which this page doesn’t know how to open.',
+  },
+  fr: {
+    title: 'Écoutez la voix imprimée sur la page',
+    intro:
+      'Prenez l’onde sonore en photo de près, avec le livre bien ouvert et les quatre repères ronds des coins visibles, puis choisissez la photo ci-dessous.',
+    pick: 'Choisir la photo',
+    save: 'Enregistrer le son',
+    private:
+      'La photo ne quitte pas cet appareil, car tout se passe dans cette page, qui fonctionne aussi sans connexion. Si vous en gardez une copie, vous pourrez écouter vos livres même si ce site disparaît un jour.',
+    reading: 'Lecture de la photo…',
+    ready: 'C’est prêt, il ne reste plus qu’à écouter.',
+    'not-found':
+      'Je n’ai pas trouvé d’onde sur cette photo. Réessayez d’un peu plus près, en gardant les quatre repères des coins dans le cadre.',
+    unreadable:
+      'L’onde est bien là, mais je n’ai pas réussi à tout lire. Une photo plus nette, avec une lumière régulière et une page bien à plat, suffit en général.',
+    broken:
+      'Cet appareil n’a pas pu ouvrir l’image. Essayez avec une photo en JPEG ou en PNG.',
+    unknown:
+      'Cette onde contient autre chose qu’un son, et cette page ne sait pas l’ouvrir.',
+  },
+};
+
+const $ = id => document.getElementById(id);
+let texts = TEXTS.en;
+let said = '';
+
+function say(what) {
+  said = what;
+  $('status').textContent = what ? texts[what] : '';
+}
+
+function speak(language) {
+  texts = TEXTS[language];
+  document.documentElement.lang = language === 'pt' ? 'pt-BR' : language;
+  document.title = texts.title;
+  for (const node of document.querySelectorAll('[data-text]'))
+    node.textContent = texts[node.dataset.text];
+  for (const button of document.querySelectorAll('[data-language]'))
+    button.setAttribute(
+      'aria-pressed',
+      String(button.dataset.language === language),
+    );
+  say(said);
+}
+for (const button of document.querySelectorAll('[data-language]'))
+  button.onclick = () => speak(button.dataset.language);
+speak(
+  (navigator.languages || [navigator.language])
+    .map(l => l.slice(0, 2).toLowerCase())
+    .find(l => TEXTS[l]) || 'en',
+);
+
+/** The grays of a photo, made smaller when it is huge. */
+function grayOf(source) {
+  const [w, h] = [source.naturalWidth, source.naturalHeight];
+  const scale = Math.min(1, 4200 / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const { width, height } = canvas;
+  const pen = canvas.getContext('2d');
+  // A see-through image would turn black otherwise.
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, width, height);
+  pen.drawImage(source, 0, 0, width, height);
+  const { data } = pen.getImageData(0, 0, width, height);
+  const gray = new Uint8Array(width * height);
+  for (let i = 0; i < gray.length; i++)
+    gray[i] =
+      0.3 * data[i * 4] + 0.59 * data[i * 4 + 1] + 0.11 * data[i * 4 + 2];
+  return { width, height, data: gray };
+}
+
+const urls = [];
+const urlOf = blob => {
+  urls.push(URL.createObjectURL(blob));
+  return urls[urls.length - 1];
+};
+
+$('photo').onchange = async event => {
+  const [file] = event.target.files;
+  if (!file) return;
+  event.target.disabled = true;
+  $('sound').pause();
+  $('result').hidden = true;
+  urls.splice(0).forEach(url => URL.revokeObjectURL(url));
+  say('reading');
+  const image = $('photo-seen');
+  try {
+    image.src = urlOf(file);
+    await image.decode();
+  } catch {
+    say('broken');
+    event.target.disabled = false;
+    return;
+  }
+  // Lets the message show up before the work begins.
+  await new Promise(done => setTimeout(done, 50));
+  try {
+    const sound = voice.readSound(grayOf(image));
+    const url = urlOf(new Blob([sound.file], { type: sound.type }));
+    $('sound').src = url;
+    $('save').href = url;
+    $('save').download = sound.type === 'audio/wav' ? 'voice.wav' : 'voice.ogg';
+    $('result').hidden = false;
+    say('ready');
+  } catch (error) {
+    say(error instanceof voice.WaveError ? error.code : 'unknown');
+  }
+  event.target.disabled = false;
+  // So that choosing the same photo again works.
+  event.target.value = '';
+};
+
+      })();
+    </script>
+  </body>
+</html>

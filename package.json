@@ -1,0 +1,61 @@
+{
+  "name": "printed-voice",
+  "version": "0.1.0",
+  "description": "Prints a voice as a sound wave and plays it back from a photo of the page, with no server.",
+  "license": "MIT",
+  "author": "Wilton Pelicari",
+  "keywords": [
+    "audio",
+    "voice",
+    "speech",
+    "print",
+    "barcode",
+    "soundwave",
+    "offline"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./photo": {
+      "import": {
+        "types": "./dist/esm/photo.d.ts",
+        "default": "./dist/esm/photo.js"
+      },
+      "require": {
+        "types": "./dist/cjs/photo.d.ts",
+        "default": "./dist/cjs/photo.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "SPEC.md",
+    "reader.html"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

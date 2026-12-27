@@ -8,26 +8,25 @@ could stop working one day.
 
 ## Do you have a book with a wave like this one?
 
-**English.** You can listen to it even if the app that made your book is gone.
-[Download `reader.html`](https://github.com/willpelicari/printed-voice/raw/main/reader.html),
-open it in your browser and choose a photo of the wave. It works offline and the
-photo never leaves your device, so it's worth keeping a copy of the file with your
-photos.
+**English.** You can listen to it even if the app that made your book is gone. Open
+[the reader](https://willpelicari.github.io/printed-voice/) and choose a photo of the
+wave. The photo never leaves your device, and the page has a link to keep a copy of
+it, which works offline and is worth storing with your photos.
 
 **Português.** Dá para ouvir a onda mesmo que o aplicativo que fez o seu livro não
-exista mais. [Baixe o `reader.html`](https://github.com/willpelicari/printed-voice/raw/main/reader.html),
-abra no navegador e escolha uma foto da onda. Ele funciona sem internet e a foto não
-sai do seu aparelho, então vale a pena guardar uma cópia do arquivo junto com as suas
+exista mais. Abra [o leitor](https://willpelicari.github.io/printed-voice/) e escolha
+uma foto da onda. A foto não sai do seu aparelho, e a página tem um link para guardar
+uma cópia dela, que funciona sem internet e vale a pena deixar junto com as suas
 fotos.
 
 **Français.** Vous pouvez écouter l’onde même si l’application qui a créé votre livre
-n’existe plus. [Téléchargez `reader.html`](https://github.com/willpelicari/printed-voice/raw/main/reader.html),
-ouvrez-le dans votre navigateur et choisissez une photo de l’onde. Il fonctionne sans
-connexion et la photo ne quitte pas votre appareil : pensez à en garder une copie avec
-vos photos.
+n’existe plus. Ouvrez [le lecteur](https://willpelicari.github.io/printed-voice/) et
+choisissez une photo de l’onde. La photo ne quitte pas votre appareil, et un lien
+permet de garder une copie de la page, qui fonctionne sans connexion : pensez à la
+ranger avec vos photos.
 
-If the link opens a page full of code, save that page as a file whose name ends in
-`.html` and open the file. To try it without a book, use
+The same page is in this repository as [`reader.html`](reader.html), a single file that
+needs nothing else. To try it without a book, use
 [this photo](examples/photo.jpg), which holds a few made-up vowels.
 
 ## Using it in an app

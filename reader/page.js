@@ -7,6 +7,7 @@ const TEXTS = {
     save: 'Guardar o áudio',
     private:
       'A foto não sai deste aparelho, porque tudo acontece dentro desta página, que também funciona sem internet. Se você guardar uma cópia dela, vai poder ouvir os seus livros mesmo que este site deixe de existir.',
+    keep: 'Guardar uma cópia desta página',
     reading: 'Lendo a foto…',
     ready: 'Pronto, é só tocar para ouvir.',
     'not-found':
@@ -26,6 +27,7 @@ const TEXTS = {
     save: 'Save the audio',
     private:
       'The photo never leaves this device, because everything happens inside this page, which also works offline. If you keep a copy of it, you will be able to listen to your books even if this site is gone one day.',
+    keep: 'Keep a copy of this page',
     reading: 'Reading the photo…',
     ready: 'It’s ready, just press play.',
     'not-found':
@@ -45,6 +47,7 @@ const TEXTS = {
     save: 'Enregistrer le son',
     private:
       'La photo ne quitte pas cet appareil, car tout se passe dans cette page, qui fonctionne aussi sans connexion. Si vous en gardez une copie, vous pourrez écouter vos livres même si ce site disparaît un jour.',
+    keep: 'Garder une copie de cette page',
     reading: 'Lecture de la photo…',
     ready: 'C’est prêt, il ne reste plus qu’à écouter.',
     'not-found':
@@ -87,6 +90,9 @@ speak(
     .map(l => l.slice(0, 2).toLowerCase())
     .find(l => TEXTS[l]) || 'en',
 );
+
+// On the web, the page offers itself as a file; a saved copy has no need to.
+$('keep').hidden = !location.protocol.startsWith('http');
 
 /** The grays of a photo, made smaller when it is huge. */
 function grayOf(source) {

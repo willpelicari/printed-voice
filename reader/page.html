@@ -63,7 +63,7 @@
       #status { margin: 20px 0; min-height: 1.55em; }
       #result { margin-bottom: 24px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
       audio { display: block; width: 100%; margin-bottom: 8px; }
-      #save { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
+      #save, #keep { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
       #photo-seen { display: block; max-width: 100%; max-height: 240px; margin: 0 auto 16px; border-radius: 8px; }
       [hidden] { display: none !important; }
     </style>
@@ -86,6 +86,7 @@
         <a id="save" data-text="save"></a>
       </section>
       <p class="soft" data-text="private"></p>
+      <a id="keep" href="reader.html" download="reader.html" data-text="keep" hidden></a>
     </main>
     <script>
       (() => {
